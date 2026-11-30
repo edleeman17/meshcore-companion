@@ -13,7 +13,7 @@ from collections import deque
 from meshcore import EventType, MeshCore
 
 from .geo import clean
-from . import discover, filters, inspect, signing, topology
+from . import discover, dmplan, filters, inspect, signing, topology
 from .db import DB, now_ms
 
 DEFAULT_CHANNELS = "#meshcore-companion"   # the app's community channel, joined once per install
@@ -61,6 +61,9 @@ class Radio:
         self.echo_watch: dict[int, dict] = {}
         # our DMs, watched for a repeater re-sending them: msg id -> watch state
         self.dm_watch: dict[int, dict] = {}
+        # one DM in flight per contact, so bursts (multi-part messages) don't
+        # flood the mesh at once and wipe each other's routes
+        self.dm_locks: dict[str, asyncio.Lock] = {}
         self.latest: dict = {}            # most recent poll sample
         # who we hear directly, packet by packet (for placement mode): last 30 min-ish
         self.hop_log: deque = deque(maxlen=4000)
@@ -975,35 +978,108 @@ class Radio:
 
     # ---------- outbound ----------
     async def send_dm(self, public_key: str, text: str) -> dict:
+        lock = self.dm_locks.setdefault(public_key[:12], asyncio.Lock())
         m = self.db.add_message(direction="out", kind="dm", peer=public_key[:12],
-                                sender=self.state()["name"], text=text, status="sending", echoes=0)
-        me = (self.mc.self_info.get("public_key") or "")[:2] if self.mc else ""
-        self.dm_watch[m["id"]] = {"head": public_key[:2] + me, "until": time.time() + 120,
-                                  "seen": set(), "via": set()}
+                                sender=self.state()["name"], text=text,
+                                status="queued" if lock.locked() else "sending", echoes=0)
         await self.hub.publish("message", m)
-        asyncio.create_task(self._deliver(m["id"], public_key, text))
+        asyncio.create_task(self._deliver(m["id"], public_key, text, lock))
         return m
 
-    async def _deliver(self, mid: int, public_key: str, text: str):
+    def _route_hops(self, public_key: str) -> int:
+        c = self.mc.get_contact_by_key_prefix(public_key[:12]) if self.mc else None
+        n = (c or {}).get("out_path_len", -1)
+        return -1 if n is None or n < 0 or n == 255 else n & 63
+
+    async def _deliver(self, mid: int, public_key: str, text: str, lock: asyncio.Lock):
+        async with lock:
+            await self._deliver_locked(mid, public_key, text)
+
+    async def _deliver_locked(self, mid: int, public_key: str, text: str):
         t0 = time.monotonic()
+        me = (self.mc.self_info.get("public_key") or "")[:2] if self.mc else ""
+        self.dm_watch[mid] = {"head": public_key[:2] + me,
+                              "until": time.time() + 600 + dmplan.LATE_WINDOW_S,
+                              "seen": set(), "via": set()}
+        m = self.db.update_message(mid, status="sending", attempts=0)
+        await self.hub.publish("message_update", m)
+
+        sent: set[str] = set()
+        early: set[str] = set()
+        acked = asyncio.get_running_loop().create_future()
+
+        def on_ack(ev):
+            code = (ev.attributes or {}).get("code") or (ev.payload or {}).get("code")
+            if code in sent:
+                if not acked.done():
+                    acked.set_result(code)
+            elif code:
+                early.add(code)
+
+        sub = None
         status = "failed"
         try:
             if not self.connected:
                 raise RuntimeError("radio offline")
-            # 2 direct tries, then reset path and flood twice. Kept modest on
-            # purpose: a flood is rebroadcast mesh-wide, so extra flood attempts
-            # tax the whole network for little gain. The reliable fix for an
-            # unreachable contact is a learned route, not louder flooding.
-            res = await self.mc.commands.send_msg_with_retry(
-                public_key, text, max_attempts=4, flood_after=2, max_flood_attempts=3)
-            status = "delivered" if res else "failed"
-            if res and self.watch:   # a delivery receipt proves their radio is on
-                await self.watch.heard(key=public_key, how="received your message")
+            sub = self.mc.dispatcher.subscribe(EventType.ACK, on_ack)
+            hops = dmplan.typical_hops(self.db.dm_path_lens(public_key[:12]))
+            ts = int(time.time())
+            kinds = dmplan.plan(self._route_hops(public_key) >= 0)
+            went_direct = False
+            for n, kind in enumerate(kinds):
+                if acked.done():
+                    break
+                # the radio picks direct vs flood itself; drop the route only
+                # once it has actually been tried and missed
+                if kind == "flood" and (went_direct or self._route_hops(public_key) >= 0):
+                    async with self.lock:
+                        await self.mc.commands.reset_path(bytes.fromhex(public_key))
+                    log.info("dm %s: dropping saved route, flooding", mid)
+                async with self.lock:
+                    res = await self.mc.commands.send_msg(public_key, text, ts, attempt=n)
+                if res.type == EventType.ERROR:
+                    log.warning("dm %s: radio refused send: %s", mid, res.payload)
+                    continue
+                code = res.payload["expected_ack"].hex()
+                sent.add(code)
+                if code in early and not acked.done():
+                    acked.set_result(code)
+                flooded = res.payload.get("type") == 1
+                went_direct = not flooded
+                sug = res.payload.get("suggested_timeout") or 0
+                wait = dmplan.flood_wait(sug, hops) if flooded else \
+                    dmplan.direct_wait(sug, max(0, self._route_hops(public_key)))
+                m = self.db.update_message(mid, attempts=n + 1)
+                await self.hub.publish("message_update", m)
+                log.info("dm %s: try %d/%d %s, waiting %.0f s (hops~%d)",
+                         mid, n + 1, len(kinds), "flood" if flooded else "direct", wait, hops)
+                await asyncio.wait([acked], timeout=wait)
+            status = "delivered" if acked.done() else "failed"
         except Exception as e:  # noqa: BLE001
             log.warning("send failed: %s", e)
+        await self._finish_dm(mid, status, t0, public_key)
+        if status == "failed" and sub is not None and sent:
+            # Receipts from far away often turn up after we've given up. Keep
+            # listening (outside the per-contact lock, so the next message goes).
+            asyncio.create_task(self._late_receipt(mid, acked, sub, t0, public_key))
+        elif sub is not None:
+            sub.unsubscribe()
+
+    async def _late_receipt(self, mid, acked, sub, t0, public_key):
+        try:
+            await asyncio.wait([acked], timeout=dmplan.LATE_WINDOW_S)
+            if acked.done():
+                log.info("dm %s: late receipt after %.0f s", mid, time.monotonic() - t0)
+                await self._finish_dm(mid, "delivered", t0, public_key)
+        finally:
+            sub.unsubscribe()
+
+    async def _finish_dm(self, mid, status, t0, public_key):
         m = self.db.update_message(mid, status=status,
                                    rtt_ms=int((time.monotonic() - t0) * 1000) if status == "delivered" else None)
         await self.hub.publish("message_update", m)
+        if status == "delivered" and self.watch:   # a receipt proves their radio is on
+            await self.watch.heard(key=public_key, how="received your message")
 
     async def send_chan(self, idx: int, text: str, sign: bool = False, client_sig: dict | None = None) -> dict:
         if not self.connected:

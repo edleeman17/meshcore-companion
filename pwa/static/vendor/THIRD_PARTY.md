@@ -12,3 +12,4 @@
 
 Map data © OpenStreetMap contributors (ODbL), tiles by OpenFreeMap (https://openfreemap.org) unless MAP_TILES points elsewhere.
 - **CommitMono** (`fonts/`, the app's typeface) — SIL Open Font License 1.1, © Eigil Nikolajsen. https://commitmono.com
+- **MECP codebook** (`mecp-en.js`, `bridge/app/mecp_en.json`: English code texts from mecp-org/MECP v1.4.1 `languages/en.json`) — CC BY 4.0, © MECP contributors. https://github.com/mecp-org/MECP. The MECP spec and its test vectors (`docs/mecp/`) are CC0.

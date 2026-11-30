@@ -54,6 +54,9 @@ db = DB(DATA_DIR / "mesh.db")
 _dupe_pkts = db.dedupe_packets()
 if _dupe_pkts:
     log.info("removed %d duplicate packet rows", _dupe_pkts)
+_stale = db.fail_stale_dms()
+if _stale:
+    log.info("marked %d unfinished DMs failed", _stale)
 _removed = db.dedupe_existing()
 if _removed:
     log.info("removed %d duplicate messages", _removed)
@@ -286,7 +289,7 @@ class SyncIn(BaseModel):
 
 
 SYNC_COLS = "id, ts, sender_ts, direction, kind, peer, sender, text, snr, path_len, status, rtt_ms"
-STATUS_RANK = {None: 0, "sending": 1, "sent": 2, "failed": 2, "delivered": 3}
+STATUS_RANK = {None: 0, "queued": 1, "sending": 1, "sent": 2, "failed": 2, "delivered": 3}
 
 
 class MuteIn(BaseModel):

@@ -312,7 +312,7 @@ details.fold[open] { padding-bottom: .9rem; }
   display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .55rem; }
 .m-meta > * + *::before { content: "·"; margin-right: .55rem; color: var(--line-strong); }
 .m-meta .q-good-t { color: var(--ok); } .m-meta .q-ok-t { color: var(--warn); } .m-meta .q-bad-t { color: var(--bad); }
-.msg .st-delivered { color: var(--ok); } .msg .st-failed { color: var(--bad); } .msg .st-sending { color: var(--warn); }
+.msg .st-delivered { color: var(--ok); } .msg .st-failed { color: var(--bad); } .msg .st-sending { color: var(--warn); } .msg .st-queued { color: var(--muted); }
 .msg.usual { border-left-color: var(--warn); background: color-mix(in srgb, var(--warn) 9%, var(--bg)); }
 .join-chan { font: 600 .82rem var(--font); color: var(--link); background: var(--bg); border: 1px solid var(--link);
   padding: 0 .4rem; min-height: 1.6rem; vertical-align: baseline; margin: 0 .1rem; }
@@ -1156,3 +1156,40 @@ dialog#sheet .menu-opts .btn { display: grid; justify-items: start; justify-cont
 .menu-opts small { font-weight: 400; color: var(--muted); font-size: .78rem; }
 .composer .share-card#share-card { font-size: 1.25rem; font-weight: 700; }
 .m-q.q-good-t { color: var(--ok); } .m-q.q-ok-t { color: var(--warn); } .m-q.q-bad-t { color: var(--bad); }
+
+/* MECP emergency messages (see app.js mecpCard / mecpCompose). Severity colour
+   per the spec: MAYDAY red, URGENT orange, SAFETY amber, ROUTINE blue. */
+.sev-0 { --sev: var(--bad); } .sev-1 { --sev: var(--warn); }
+.sev-2 { --sev: #c9a227; } .sev-3 { --sev: var(--link); }
+.mecp { border: 1px solid var(--line-strong); border-left: 4px solid var(--sev); background: var(--surface);
+  padding: .45rem .6rem; display: grid; gap: .3rem; max-width: 34rem; }
+.mecp-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem; font: .82rem var(--mono); color: var(--muted); }
+.mecp-h b { color: var(--sev); font-size: .95rem; letter-spacing: .04em; }
+.mecp.sev-0 .mecp-h b { animation: mecp-pulse 1.6s ease-in-out 3; }
+@keyframes mecp-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .mecp.sev-0 .mecp-h b { animation: none; } }
+.mecp-drill { font-weight: 700; color: var(--fg); border: 1px dashed var(--line-strong); padding: 0 .35rem; }
+.mecp-codes { list-style: none; margin: 0; padding: 0; display: grid; gap: .1rem; }
+.mecp-codes code, .mecp-code code { font: 700 .78rem var(--mono); color: var(--sev, var(--muted)); margin-right: .25rem; }
+.mecp-facts { display: flex; flex-wrap: wrap; gap: .25rem .8rem; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.mecp-facts a { color: var(--link); }
+.mecp-note { margin: 0; }
+.mecp-tok { font-weight: 700; }
+.mecp-raw { font: .7rem var(--mono); color: var(--faint); overflow-wrap: anywhere; user-select: all; }
+.mecp-sevs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
+.mecp-sevs label { display: grid; gap: .1rem; padding: .45rem .4rem; border: 1px solid var(--line-strong); border-top: 4px solid var(--sev);
+  cursor: pointer; color: var(--fg); font-weight: 400; text-align: center; }
+.mecp-sevs input { position: absolute; opacity: 0; pointer-events: none; }
+.mecp-sevs b { color: var(--sev); font: 700 .8rem var(--mono); }
+.mecp-sevs small { color: var(--muted); font-size: .68rem; }
+.mecp-sevs label:has(input:checked) { background: var(--surface-2); outline: 2px solid var(--sev); outline-offset: -2px; }
+.mecp-sevs label:has(input:focus-visible) { outline: 2px solid var(--fg); }
+.mecp-picked { display: flex; flex-wrap: wrap; gap: .3rem; min-height: 1.4rem; }
+.mecp-picked .chip { height: auto; padding: .25rem .45rem; cursor: pointer; font: inherit; font-size: .78rem; }
+.mecp-cats details { border-bottom: 1px solid var(--line); }
+.mecp-cats summary { padding: .5rem 0; cursor: pointer; font-weight: 600; }
+.mecp-code { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--fg);
+  padding: .45rem .3rem; min-height: var(--tap); font: inherit; font-size: .9rem; cursor: pointer; }
+.mecp-code.on { background: var(--surface-2); font-weight: 700; }
+.mecp-code.on::after { content: " ✓"; }
+.mecp-preview .mecp { margin-top: .3rem; }

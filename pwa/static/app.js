@@ -372,7 +372,7 @@ function lastLine(c) {
   const who = c.last_dir === "out" ? "You" : c.kind === "chan" ? c.last_sender : "";
   const by = !who ? "" : who === "You" ? `<span class="by">You${r ? "" : ":"}</span> `
     : `<span class="by tint"${tint(who)}>${esc(who)}${r ? "" : ":"}</span> `;
-  return by + (r ? `${who ? "reacted" : "Reacted"} ${esc(r.emoji)}` : esc(c.last_text));
+  return by + (r ? `${who ? "reacted" : "Reacted"} ${esc(r.emoji)}` : esc(window.MECP?.summary(c.last_text) || c.last_text));
 }
 // The data line under a chat: how its last message travelled, or how yours went out.
 function convMeta(c) {
@@ -380,6 +380,7 @@ function convMeta(c) {
   if (c.last_dir === "out") {
     if (m.status === "delivered") return `<span class="q-good-t">✓ delivered</span>`;
     if (m.status === "failed") return `<span class="q-bad-t">✗ ${m.echoes ? "no receipt" : "not sent"}</span>`;
+    if (m.status === "queued") return "queued…";
     if (m.echoes) return `<span class="q-good-t">✓ on mesh · ↺ ×${m.echoes}</span>`;
     return m.status === "sending" ? "sending…" : "sent";
   }
@@ -677,9 +678,12 @@ function renderText(t) {
 function dmStatusTip(m) {
   if (m.kind !== "dm") return m.status;
   if (m.status === "delivered") return "Their radio sent back a receipt — it arrived. No need to resend.";
-  if (m.status === "sending") return "Sent to the mesh, waiting for a receipt.";
+  if (m.status === "queued") return "Waiting for your previous message to them to finish, so the two don't collide on air.";
+  if (m.status === "sending") return m.attempts
+    ? `Try ${m.attempts}: out on the mesh, waiting for a receipt. Far contacts can take a minute or two.`
+    : "Handing it to the radio.";
   if (m.status === "failed") return m.echoes
-    ? "A repeater rebroadcast it, but no receipt came back. Probably arrived; the receipt can get lost over several hops. Resend only if they go quiet."
+    ? "A repeater rebroadcast it, but no receipt came back. Probably arrived; the receipt can get lost over several hops. A late receipt in the next 10 minutes still flips it to delivered. Resend only if they go quiet."
     : "No repeater was heard passing it on, so it never left your area. Safe to resend.";
   return m.status;
 }
@@ -711,10 +715,62 @@ function signedChip(m) {
   return ` <span class="chip" title="Relayed with author tag ${esc(m.signed_name || m.signed)}">🔏</span>`;
 }
 
+// MECP emergency messages (mecp.js, https://mecp.radio): codes in words, the
+// position/time/people pulled out, a colour per severity, the raw text kept
+// underneath so you can see exactly what went over the air.
+const MECP_SEV_WORD = ["Life-threatening", "Time-critical", "Important", "Normal"];
+function mecpFact(c) {
+  const v = c.value;
+  if (c.kind === "pax") return `${v} ${v === 1 ? "person" : "people"}`;
+  if (c.kind === "gps") return `${v.lat}, ${v.lon}`;
+  if (c.kind === "timestamp") return v;
+  if (c.kind === "duration") return `ETA ${MECP.canonDuration(v)}`;
+  return { language: "@", callsign: "~", reference: "#", designator: "" }[c.kind] + v;
+}
+function mecpCard(m) {
+  const d = window.MECP?.decode(m.text); if (!d) return "";
+  const v = d.values, B = MECP.book();
+  const facts = [];
+  if (v.pax) facts.push(`<span>👥 ${v.pax} ${v.pax === 1 ? "person" : "people"}</span>`);
+  if (v.gps) {
+    const { lat, lon } = v.gps;
+    const km = m.direction === "in" && S.state?.lat ? kmBetween([S.state.lat, S.state.lon], [lat, lon]) : null;
+    const far = km != null ? ` · ${km.toFixed(1)} km away` : "";
+    facts.push(`<a href="https://www.openstreetmap.org/?mlat=${lat}&amp;mlon=${lon}#map=15/${lat}/${lon}" target="_blank" rel="noopener">📍 ${lat}, ${lon}</a><span class="muted">${far}</span>`);
+  }
+  if (v.timestamp) facts.push(`<span title="Their local time; MECP carries no time zone">🕒 ${v.timestamp}</span>`);
+  if (v.duration) facts.push(`<span>⏱ ETA ${MECP.canonDuration(v.duration)}</span>`);
+  if (v.callsign) facts.push(`<button type="button" class="chip callsign" data-call="${esc(v.callsign)}">📻 ${esc(v.callsign)}</button>`);
+  if (v.reference) facts.push(`<span>#${esc(v.reference)}</span>`);
+  if (v.language) facts.push(`<span title="Language of the note">🗣 ${esc(v.language)}</span>`);
+  if (v.designator) facts.push(`<span title="App that defines the U codes">app ${esc(v.designator)}</span>`);
+  // The note: tokens inside prose are shown in words where they sit; ones at the
+  // start or end are already in the facts row, so they're dropped there.
+  let note = "";
+  if (d.freetext) {
+    const t = d.freetext, segs = []; let at = 0;
+    for (const c of d.claims) { segs.push({ text: t.slice(at, c.start) }, { claim: c }); at = c.end; }
+    segs.push({ text: t.slice(at) });
+    const real = segs.map((x, i) => (x.text && x.text.trim() && /[\p{L}\p{N}]/u.test(x.text) ? i : -1)).filter((i) => i >= 0);
+    if (real.length) {
+      const a = real[0], z = real[real.length - 1];
+      note = segs.slice(a, z + 1).map((x) => x.claim ? `<span class="mecp-tok">${esc(mecpFact(x.claim))}</span>` : esc(x.text)).join("").trim();
+    }
+  }
+  const drill = d.codes.includes("D01") ? `<span class="mecp-drill">DRILL</span>` : "";
+  return `<div class="mecp sev-${d.severity}">
+    <div class="mecp-h"><b>${MECP.SEV_ICON[d.severity]} ${esc(B.severities[d.severity]?.local || "")}</b> <span>${MECP_SEV_WORD[d.severity]}</span>${drill}</div>
+    <ul class="mecp-codes">${d.codes.map((c) => `<li><code>${c}</code> ${esc(MECP.codeText(c).replace("[time]", v.duration ? MECP.canonDuration(v.duration) : "time not given").replace("[N]pax", v.pax ? `${v.pax} people` : "people"))}</li>`).join("")}</ul>
+    ${facts.length ? `<div class="mecp-facts">${facts.join("")}</div>` : ""}
+    ${note ? `<p class="mecp-note">${note}</p>` : ""}
+    <code class="mecp-raw" title="Exactly what was sent (MECP)">${esc(m.text)}</code></div>`;
+}
+
 function msgHtml(m, reacts = null, fresh = new Set()) {
   const dmFailWord = m.echoes ? "no receipt" : "not sent";
   const stWord = m.kind === "dm"
-    ? { sending: "sending…", delivered: "✓ delivered", failed: `✗ ${dmFailWord}`, sent: "sent" }
+    ? { sending: m.attempts > 1 ? `sending… try ${m.attempts}` : "sending…", queued: "queued…",
+        delivered: "✓ delivered", failed: `✗ ${dmFailWord}`, sent: "sent" }
     : { sending: "sending…", delivered: "✓ delivered", failed: "✗ failed", sent: "sent" };
   const st = m.direction === "out"
     ? `<span class="st-${m.status}" title="${esc(dmStatusTip(m))}">${stWord[m.status] || ""}</span>` : "";
@@ -763,7 +819,7 @@ function msgHtml(m, reacts = null, fresh = new Set()) {
   const resend = canResend ? `<div class="msg-actions"><button type="button" class="resend" data-resend="${m.id}">${resendLabel}</button></div>` : "";
   const failHint = m.kind === "dm" && m.status === "failed"
     ? `<p class="hint-line">${m.echoes
-        ? "Reached the mesh, but no receipt came back. It most likely arrived — resend only if they don't reply."
+        ? "Reached the mesh, but no receipt came back yet. It most likely arrived, and a late receipt will still flip this to delivered. Resend only if they don't reply."
         : "No repeater picked this up, so it didn't get out. Resend."}</p>` : "";
   const chanHint = m.direction === "out" && (chanStale || (m.kind === "chan" && m.status === "failed"))
     ? `<p class="hint-line">No repeater was heard carrying this, so it didn't get out. Resend.</p>` : "";
@@ -771,7 +827,7 @@ function msgHtml(m, reacts = null, fresh = new Set()) {
   const meta = m.direction === "in" ? hops + sig + rssi + again + warn + rtt
     : (m.kind === "chan" ? echo : st + dmEcho) + rtt;
   const usual = m.key_state === "unsigned_usual" ? " usual" : "";
-  return `<div class="msg ${m.direction}${m.mention ? " mention" : ""}${usual}${m.hidden ? " is-hidden" : ""}${arrive}" data-id="${m.id}"><span class="swipe-ico" aria-hidden="true">↩</span>${head}<div class="text">${chessChip(m) || renderText(m.text)}</div>
+  return `<div class="msg ${m.direction}${m.mention ? " mention" : ""}${usual}${m.hidden ? " is-hidden" : ""}${arrive}" data-id="${m.id}"><span class="swipe-ico" aria-hidden="true">↩</span>${head}<div class="text">${chessChip(m) || mecpCard(m) || renderText(m.text)}</div>
     ${reactsHtml(reacts, fresh, m.id)}${meta ? `<div class="m-meta${m.direction === "in" && !m.warn ? " opt" : ""}">${meta}</div>` : ""}${failHint}${chanHint}${resend}</div>`;
 }
 
@@ -1292,9 +1348,96 @@ function insertCard() {
   text.value = (text.value.slice(0, pos) + (pos && !/\s$/.test(text.value.slice(0, pos)) ? " " : "") + card + " " + text.value.slice(pos)).slice(0, 200);
   text.focus(); text.dispatchEvent(new Event("input"));
 }
+// Composer "+" → Emergency message: build an MECP message from a form and drop it
+// in the composer. It must fit one packet, so it's never split.
+const mecpStore = { get: (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+function mecpCompose() {
+  const B = MECP.book(), picked = [];
+  const pos = S.state?.lat || S.state?.lon ? [S.state.lat, S.state.lon] : null;
+  const call = mecpStore.get("mecp-call") || callsignOf(S.state?.name) || "";
+  const byCat = {};
+  for (const [c, t] of Object.entries(B.codes)) (byCat[c[0]] ||= []).push([c, t]);
+  showSheet(`<h3 id="sheet-title" tabindex="-1" autofocus>Emergency message</h3>
+    <p class="hint">MECP: coded so any MECP app shows it in the reader's own language, offline. <a href="https://mecp.radio/" target="_blank" rel="noopener">About MECP</a></p>
+    <form id="mecp-form" class="form mecp-form">
+      <div class="mecp-sevs" role="radiogroup" aria-label="Severity">${[0, 1, 2, 3].map((i) =>
+        `<label class="sev-${i}"><input type="radio" name="sev" value="${i}"${i === 3 ? " checked" : ""}><b>${esc(B.severities[i].local)}</b><small>${MECP_SEV_WORD[i]}</small></label>`).join("")}</div>
+      <label>What's happening <input type="search" id="mecp-q" placeholder="Find a code: injury, water, lost…" autocomplete="off"></label>
+      <div id="mecp-picked" class="mecp-picked"></div>
+      <div class="mecp-cats">${Object.entries(B.categories).map(([L, c]) => `<details data-cat="${L}"><summary>${esc(c.name)}</summary>
+        ${(byCat[L] || []).map(([code, t]) => `<button type="button" class="mecp-code" data-code="${code}"><code>${code}</code> ${esc(t)}</button>`).join("")}</details>`).join("")}</div>
+      <div class="two"><label>People <input name="pax" type="number" min="1" inputmode="numeric" placeholder="none"></label>
+        <label class="mecp-eta" hidden>ETA, minutes <input name="eta" type="number" min="1" inputmode="numeric"></label></div>
+      <div class="two"><label>Latitude <input name="lat" inputmode="decimal" value="${pos ? pos[0].toFixed(5) : ""}"></label>
+        <label>Longitude <input name="lon" inputmode="decimal" value="${pos ? pos[1].toFixed(5) : ""}"></label></div>
+      <button type="button" class="btn sm" id="mecp-gps">📍 Use this phone's location</button>
+      <label class="check"><input type="checkbox" name="time" checked> Add the time now</label>
+      <label>Callsign <input name="call" maxlength="12" autocapitalize="characters" value="${esc(call)}" placeholder="optional"></label>
+      <label>Note <input name="note" maxlength="100" placeholder="optional, plain words"></label>
+      <div id="mecp-preview" class="mecp-preview"></div>
+      <div class="actions"><button type="submit" class="btn primary">Put in message</button></div>
+    </form>`);
+  const f = $("#mecp-form"), q = $("#mecp-q");
+  const build = () => {
+    const lat = f.lat.value.trim(), lon = f.lon.value.trim();
+    const now = new Date();
+    return MECP.encode({
+      severity: +f.sev.value, codes: picked,
+      pax: f.pax.value, duration: picked.includes("R03") ? f.eta.value : "",
+      gps: lat || lon ? { lat: +lat, lon: +lon } : null,
+      time: f.time.checked ? `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}` : "",
+      callsign: f.call.value.trim(), text: f.note.value,
+      language: f.note.value.trim() ? "en" : "",
+    }, LIMIT);
+  };
+  const refresh = () => {
+    $("#mecp-picked").innerHTML = picked.length ? picked.map((c) => `<button type="button" class="chip" data-unpick="${c}">${c} ${esc(MECP.codeText(c))} ✕</button>`).join("")
+      : `<span class="hint">Pick one or more codes below.</span>`;
+    f.querySelectorAll("[data-code]").forEach((b) => b.classList.toggle("on", picked.includes(b.dataset.code)));
+    f.querySelector(".mecp-eta").hidden = !picked.includes("R03");
+    const r = build();
+    $("#mecp-preview").innerHTML = r.text
+      ? `${mecpCard({ text: r.text })}<p class="hint${r.ok ? "" : " q-bad-t"}">${r.ok ? `${r.bytes} of ${LIMIT} bytes, one packet.` : esc(r.error)}</p>`
+      : `<p class="hint">${esc(r.error)}</p>`;
+    f.querySelector("[type=submit]").disabled = !r.ok;
+  };
+  f.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-code],[data-unpick]"); if (!b) return;
+    const c = b.dataset.code || b.dataset.unpick, i = picked.indexOf(c);
+    if (i >= 0) picked.splice(i, 1); else picked.push(c);
+    refresh();
+  });
+  f.addEventListener("input", (e) => { if (e.target !== q) refresh(); });
+  q.addEventListener("input", () => {
+    const s = q.value.trim().toLowerCase();
+    f.querySelectorAll("details[data-cat]").forEach((d) => {
+      let any = false;
+      d.querySelectorAll("[data-code]").forEach((b) => { const hit = !s || b.textContent.toLowerCase().includes(s); b.hidden = !hit; any ||= hit; });
+      d.hidden = !any; d.open = !!s && any;
+    });
+  });
+  $("#mecp-gps").onclick = () => {
+    if (!navigator.geolocation) return toast("This browser can't share location.", "err");
+    navigator.geolocation.getCurrentPosition((p) => {
+      f.lat.value = p.coords.latitude.toFixed(5); f.lon.value = p.coords.longitude.toFixed(5); refresh();
+    }, (e) => toast(`No location: ${e.message}`, "err"), { enableHighAccuracy: true, timeout: 15000 });
+  };
+  f.onsubmit = (e) => {
+    e.preventDefault();
+    const r = build(); if (!r.ok) return toast(r.error, "err");
+    mecpStore.set("mecp-call", f.call.value.trim());
+    $("#sheet").close();
+    clearReply();   // a reply prefix would push MECP/ off the start
+    text.value = r.text; text.dispatchEvent(new Event("input")); text.focus();
+  };
+  refresh();
+}
+
 // "+" in the composer: the rarer extras, with words, so a stray tap can't drop your card in.
 $("#share-card").onclick = () => menuSheet("Add to this message", [
   ["Insert my contact card", "Lets them save you as a contact", insertCard],
+  ["Emergency message (MECP)", "Coded, so any MECP app reads it in its own language", mecpCompose],
   ...(S.route?.[0] === "chan" ? [[signOn ? "Stop signing" : "Sign this message", "Proves it's really you; must fit one packet", () => setSign(!signOn)]] : []),
 ]);
 
@@ -1326,6 +1469,7 @@ $("#composer").onsubmit = async (e) => {
   const body = withReply(typed);
   const sign = signOn && kind === "chan";
   if (sign && splitMessage(body).length > 1) return toast("Too long to sign — a signed post must fit one message.", "err");
+  if (/^MECP\/[0-3]\//.test(body) && splitMessage(body).length > 1) return toast("Too long for MECP — it must fit one message.", "err");
   const btn = e.target.querySelector("button[type=submit]");
   btn.classList.remove("sent"); void btn.offsetWidth; btn.classList.add("sent");
   clearReply();

@@ -183,6 +183,11 @@ class DB:
             SELECT MIN(rowid) FROM packets GROUP BY ts/50, ptype, COALESCE(path,''), size, snr)""")
         return cur.rowcount
 
+    def fail_stale_dms(self) -> int:
+        """DMs left mid-send by a restart will never get an answer: mark them failed."""
+        return self._exec("UPDATE messages SET status='failed' WHERE direction='out' AND kind='dm' "
+                          "AND status IN ('sending','queued')").rowcount
+
     def dedupe_existing(self) -> int:
         cur = self._exec("""
             DELETE FROM messages WHERE direction='in' AND sender_ts IS NOT NULL AND id NOT IN (
@@ -207,6 +212,12 @@ class DB:
         rows = self._rows(f"SELECT * FROM messages WHERE kind=? AND peer=? {hid} ORDER BY ts DESC LIMIT ?",
                           (kind, peer, limit))
         return rows[::-1]
+
+    def dm_path_lens(self, peer: str, n: int = 10) -> list:
+        """Hop counts of a contact's recent DMs to us (flood-routed ones only)."""
+        return [r["path_len"] for r in self._rows(
+            "SELECT path_len FROM messages WHERE kind='dm' AND direction='in' AND peer=? "
+            "AND path_len IS NOT NULL ORDER BY id DESC LIMIT ?", (peer, n))]
 
     def chess_messages(self, peer: str) -> list[dict]:
         """Every chess DM with this contact (games outlive the 200-message thread window)."""

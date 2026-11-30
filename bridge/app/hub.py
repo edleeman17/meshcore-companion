@@ -5,7 +5,7 @@ import logging
 
 from pywebpush import WebPushException, webpush
 
-from . import chess
+from . import chess, mecp
 from .db import DB
 
 log = logging.getLogger("hub")
@@ -40,6 +40,8 @@ class Hub:
             return False
         if m["kind"] == "dm" or m.get("mention"):
             return True
+        if mecp.alarming(m.get("text", "")):   # MECP MAYDAY/URGENT wakes you from any unmuted channel
+            return True
         return m["peer"] in self.db.get_setting("notify_channels", [])
 
     async def _push_all(self, m: dict):
@@ -49,11 +51,12 @@ class Hub:
         if m["kind"] == "chan":
             title = f"{title} · {m.get('channel_name') or 'channel ' + m['peer']}"
         move = chess.push_text(m["text"]) if m["kind"] == "dm" else None
+        emergency = None if move else mecp.push_text(m["text"])
         badge = await asyncio.to_thread(self.db.unread_total)   # slow query: keep it off the event loop
         payload = json.dumps({
             # "Hide message text on lock screen": push services and the lock screen see only who
             "title": title, "body": ("New message" if self.db.get_setting("push_hide_text", False)
-                                     else move or m["text"][:200]),
+                                     else move or emergency or m["text"][:200]),
             "tag": f"{m['kind']}:{m['peer']}",
             "url": f"/#/chess/{m['peer']}" if move else f"/#/{m['kind']}/{m['peer']}",
             "badge": badge,
