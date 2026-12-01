@@ -654,9 +654,37 @@ function reactionDetails(msgId, first) {
 const CARD_RE = /&lt;([0-9a-fA-F]{64}):([1-4]):([^&]{1,32}?)&gt;/g;
 const cardHtml = ([, key, type, name]) => {
   const known = S.contacts.some((c) => c.public_key === key.toLowerCase());
-  return `<span class="card-chip" data-card-key="${key}" data-card-type="${type}" data-card-name="${name}">
-      👤 ${name} <span class="tag">${TYPES[type] || ""}</span> ${known ? "<b>✓ in contacts</b>" : "<button>Add</button>"}</span>`;
+  const mine = key.toLowerCase() === S.state?.public_key?.toLowerCase();
+  return `<span class="card-chip" data-card-key="${key}" data-card-type="${type}" data-card-name="${name}">👤 ${name} <span class="tag">${TYPES[type] || ""}</span> ${mine ? "<b>you</b>" : known ? "<b>✓ in contacts</b>" : "<button>Add</button>"}</span>`;
 };
+// meshcore:// links in chat (the official app's share links): contact/add and
+// advert links become the same Add chip as a card, channel/add a Join button.
+// Matched on escaped text, so "&" arrives as "&amp;".
+const MESH_LINK_RE = /meshcore:\/\/[^\s<>"']+/gi;
+const unesc = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+function meshLinkHtml(escaped) {
+  const tail = escaped.match(/[.,;:!?)\]]+$/)?.[0] || "";   // sentence punctuation isn't part of the link
+  const uri = unesc(tail ? escaped.slice(0, -tail.length) : escaped);
+  const keep = () => escaped;
+  const m = uri.match(/^meshcore:\/\/(contact|channel)\/add\?(.+)$/i);
+  if (m) {
+    let q; try { q = new URLSearchParams(m[2]); } catch { return keep(); }
+    if (m[1].toLowerCase() === "contact") {
+      const key = (q.get("public_key") || "").toLowerCase(), type = q.get("type") || "1";
+      if (!/^[0-9a-f]{64}$/.test(key) || !/^[1-4]$/.test(type)) return keep();
+      return cardHtml([, key, type, esc((q.get("name") || key.slice(0, 8)).slice(0, 32))]) + esc(tail);
+    }
+    const name = (q.get("name") || "").trim(); if (!name) return keep();
+    const idx = Object.entries(S.state?.channels || {}).find(([, n]) => n.toLowerCase() === name.toLowerCase())?.[0];
+    return (idx != null ? `<a class="chan-link" href="#/chan/${idx}">${esc(name)}</a>`
+      : `<button type="button" class="join-chan" data-mesh-uri="${esc(uri)}" title="Join ${esc(name)}">${esc(name)} · Join</button>`) + esc(tail);
+  }
+  const hex = uri.replace(/^meshcore:\/\//i, "");
+  const info = /^([0-9a-f]{2}){100,}$/i.test(hex) ? decodeAdvertUri(hex) : null;
+  if (!info?.key) return keep();
+  const known = S.contacts.some((c) => c.public_key === info.key), mine = info.key === S.state?.public_key?.toLowerCase();
+  return `<span class="card-chip">👤 ${esc(info.name || info.key.slice(0, 8))} <span class="tag">${TYPES[info.type] || ""}</span> ${mine ? "<b>you</b>" : known ? "<b>✓ in contacts</b>" : `<button type="button" data-mesh-uri="${esc(uri)}">Add</button>`}</span>${esc(tail)}`;
+}
 // "#name" in a message: a link when you're in that channel, else a Join button.
 const HASHTAG_RE = /(^|[\s(,;:!?])#([\p{L}\p{N}_-]{2,30})/gu;
 function tagChannels(html) {
@@ -670,7 +698,13 @@ function tagChannels(html) {
 function renderText(t) {
   const s = esc(t), out = [];
   let at = 0;
-  for (const m of s.matchAll(CARD_RE)) { out.push(tagChannels(s.slice(at, m.index)), cardHtml(m)); at = m.index + m[0].length; }
+  const hits = [...s.matchAll(CARD_RE)].map((m) => [m, cardHtml(m)])
+    .concat([...s.matchAll(MESH_LINK_RE)].map((m) => [m, meshLinkHtml(m[0])]))
+    .sort((a, b) => a[0].index - b[0].index);
+  for (const [m, html] of hits) {
+    if (m.index < at) continue;
+    out.push(tagChannels(s.slice(at, m.index)), html); at = m.index + m[0].length;
+  }
   out.push(tagChannels(s.slice(at)));
   return out.join("");
 }
@@ -1092,6 +1126,12 @@ $("#msgs").addEventListener("click", async (e) => {
         public_key: card.dataset.cardKey, type: +card.dataset.cardType, name: card.dataset.cardName }) });
       S.contacts = await api("/contacts"); renderThread(); toast(`Added ${card.dataset.cardName}`);
     } catch (err) { fail(err, "Couldn't add"); btn.disabled = false; btn.textContent = "Add"; }
+    return;
+  }
+  const ml = e.target.closest("[data-mesh-uri]");
+  if (ml) {
+    e.stopPropagation();
+    if (await handleMeshUri(ml.dataset.meshUri)) renderThread();
     return;
   }
   const jc = e.target.closest("[data-join-chan]");

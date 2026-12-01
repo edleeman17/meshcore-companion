@@ -84,7 +84,7 @@ A self-hosted web app for your [MeshCore](https://meshcore.io) LoRa radio. A sma
 - **Room servers:** posts relayed by a room show their original author.
 - **Chess over LoRa:** tap ♞ in a DM to play a contact who also runs this app. Each move is one short DM (`♟k7q 12. Nf3 #a41c`) with its own delivery receipt, so you see when it lands; other apps just see the move as text. A position checksum on every move catches boards that drift apart, and one tap puts them back in step.
 - **MECP emergency messages:** messages in the [MECP](https://github.com/mecp-org/MECP) format (`MECP/0/M01 P05 2pax 47.3769,12.1048 @1157`) show as a card coloured by severity (MAYDAY, URGENT, SAFETY, ROUTINE), with the codes in words and the people, position (with distance from you), time, callsign and ETA pulled out. Composer **+ → Emergency message** builds one from a form (codes, people, your radio's or phone's position, the time) and checks it fits one packet. MAYDAY and URGENT posts push from any channel you haven't muted; drills (`D01`) don't. The decoder passes all of MECP v1.4.1's test vectors (`node tools/check-mecp.js`).
-- **Contact cards:** `<pubkey:type:name>` cards pasted in chat become a one-tap **Add** button, and the 👤 button posts your own card.
+- **Contact cards and links:** `<pubkey:type:name>` cards and `meshcore://` links pasted in chat (contact, advert and channel links from the official app) become a one-tap **Add** or **Join** button, and the 👤 button posts your own card.
 - Full-text search across your history, and an offline banner.
 - **Push notifications** for DMs, mentions and channels you choose (Web Push, including iOS 16.4+ when installed to the home screen).
 - Duplicate copies of the same message (sender retries or multi-path) are collapsed.
