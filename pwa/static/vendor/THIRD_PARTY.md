@@ -9,7 +9,8 @@
 - **@maplibre/maplibre-gl-leaflet 0.1.4** (MapLibre as a Leaflet layer) — ISC License, © MapLibre contributors. https://github.com/maplibre/maplibre-gl-leaflet
 - **hash-wasm 4.13.0** (`argon2.umd.min.js`, Argon2id for the signing-key passphrase) — MIT License, © Dani Biró. https://github.com/Daninet/hash-wasm
 - **PMTiles 4.5.0** (reads self-hosted .pmtiles map files) — BSD 3-Clause License, © Protomaps LLC. https://github.com/protomaps/PMTiles
+- **@mecp/mecp 1.6.1** (`mecp.js`, MECP decoder and encoder, copied unchanged from the npm package) — MIT License, © MECP contributors. https://github.com/mecp-org/MECP/tree/main/packages/mecp
 
 Map data © OpenStreetMap contributors (ODbL), tiles by OpenFreeMap (https://openfreemap.org) unless MAP_TILES points elsewhere.
 - **CommitMono** (`fonts/`, the app's typeface) — SIL Open Font License 1.1, © Eigil Nikolajsen. https://commitmono.com
-- **MECP codebook** (`mecp-en.js`, `bridge/app/mecp_en.json`: English code texts from mecp-org/MECP v1.4.1 `languages/en.json`) — CC BY 4.0, © MECP contributors. https://github.com/mecp-org/MECP. The MECP spec and its test vectors (`docs/mecp/`) are CC0.
+- **MECP codebook** (`mecp-en.js`, `bridge/app/mecp_en.json`: English code texts from mecp-org/MECP v1.4.1 `languages/en.json`) — CC BY 4.0, © MECP contributors. https://github.com/mecp-org/MECP.

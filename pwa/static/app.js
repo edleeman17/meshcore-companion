@@ -372,7 +372,7 @@ function lastLine(c) {
   const who = c.last_dir === "out" ? "You" : c.kind === "chan" ? c.last_sender : "";
   const by = !who ? "" : who === "You" ? `<span class="by">You${r ? "" : ":"}</span> `
     : `<span class="by tint"${tint(who)}>${esc(who)}${r ? "" : ":"}</span> `;
-  return by + (r ? `${who ? "reacted" : "Reacted"} ${esc(r.emoji)}` : esc(window.MECP?.summary(c.last_text) || c.last_text));
+  return by + (r ? `${who ? "reacted" : "Reacted"} ${esc(r.emoji)}` : esc(mecpSummary(c.last_text) || c.last_text));
 }
 // The data line under a chat: how its last message travelled, or how yours went out.
 function convMeta(c) {
@@ -821,21 +821,48 @@ function signedChip(m) {
   return ` <span class="chip" title="Relayed with author tag ${esc(m.signed_name || m.signed)}">🔏</span>`;
 }
 
-// MECP emergency messages (mecp.js, https://mecp.radio): codes in words, the
+// MECP emergency messages (@mecp/mecp in vendor/mecp.js, https://mecp.radio): codes in words, the
 // position/time/people pulled out, a colour per severity, the raw text kept
 // underneath so you can see exactly what went over the air.
 const MECP_SEV_WORD = ["Life-threatening", "Time-critical", "Important", "Normal"];
+const MECP_SEV_ICON = ["🆘", "⚠️", "🔶", "ℹ️"];
+const mecpBook = () => window.MECP_EN || { severities: {}, categories: {}, codes: {} };
+function mecpDuration(min) {
+  if (min % 1440 === 0) return `${min / 1440}d`;
+  if (min % 60 === 0) return `${min / 60}h`;
+  if (min > 60) return `${Math.floor(min / 60)}h${min % 60}min`;
+  return `${min}min`;
+}
+// Human words for a code, including the ones no codebook has.
+function mecpCodeText(c) {
+  const t = mecpBook().codes[c];
+  if (t) return t;
+  if (c[0] === "U") return "Private use (app-specific)";
+  return "Unknown code";
+}
+// One line for a chat-list preview.
+function mecpSummary(text) {
+  const d = window.MECP?.decode(text); if (!d) return null;
+  const v = d.conventions;
+  const sev = mecpBook().severities[d.severity]?.local || ["MAYDAY", "URGENT", "SAFETY", "ROUTINE"][d.severity];
+  const bits = [d.codes.map(mecpCodeText).join(", ")];
+  if (v.pax) bits.push(`${v.pax} ${v.pax === 1 ? "person" : "people"}`);
+  if (v.timestamp) bits.push(`at ${v.timestamp}`);
+  if (v.duration) bits.push(`ETA ${mecpDuration(v.duration)}`);
+  if (v.callsign) bits.push(`from ${v.callsign}`);
+  return `${MECP_SEV_ICON[d.severity]} ${sev}: ${bits.join(" · ")}`;
+}
 function mecpFact(c) {
   const v = c.value;
-  if (c.kind === "pax") return `${v} ${v === 1 ? "person" : "people"}`;
-  if (c.kind === "gps") return `${v.lat}, ${v.lon}`;
-  if (c.kind === "timestamp") return v;
-  if (c.kind === "duration") return `ETA ${MECP.canonDuration(v)}`;
-  return { language: "@", callsign: "~", reference: "#", designator: "" }[c.kind] + v;
+  if (c.name === "pax") return `${v} ${v === 1 ? "person" : "people"}`;
+  if (c.name === "gps") return `${v.lat}, ${v.lon}`;
+  if (c.name === "timestamp") return v;
+  if (c.name === "duration") return `ETA ${mecpDuration(v)}`;
+  return { language: "@", callsign: "~", reference: "#", appDesignator: "" }[c.name] + v;
 }
 function mecpCard(m) {
   const d = window.MECP?.decode(m.text); if (!d) return "";
-  const v = d.values, B = MECP.book();
+  const v = d.conventions, B = mecpBook();
   const facts = [];
   if (v.pax) facts.push(`<span>👥 ${v.pax} ${v.pax === 1 ? "person" : "people"}</span>`);
   if (v.gps) {
@@ -845,11 +872,11 @@ function mecpCard(m) {
     facts.push(`<a href="https://www.openstreetmap.org/?mlat=${lat}&amp;mlon=${lon}#map=15/${lat}/${lon}" target="_blank" rel="noopener">📍 ${lat}, ${lon}</a><span class="muted">${far}</span>`);
   }
   if (v.timestamp) facts.push(`<span title="Their local time; MECP carries no time zone">🕒 ${v.timestamp}</span>`);
-  if (v.duration) facts.push(`<span>⏱ ETA ${MECP.canonDuration(v.duration)}</span>`);
+  if (v.duration) facts.push(`<span>⏱ ETA ${mecpDuration(v.duration)}</span>`);
   if (v.callsign) facts.push(`<button type="button" class="chip callsign" data-call="${esc(v.callsign)}">📻 ${esc(v.callsign)}</button>`);
   if (v.reference) facts.push(`<span>#${esc(v.reference)}</span>`);
   if (v.language) facts.push(`<span title="Language of the note">🗣 ${esc(v.language)}</span>`);
-  if (v.designator) facts.push(`<span title="App that defines the U codes">app ${esc(v.designator)}</span>`);
+  if (v.appDesignator) facts.push(`<span title="App that defines the U codes">app ${esc(v.appDesignator)}</span>`);
   // The note: tokens inside prose are shown in words where they sit; ones at the
   // start or end are already in the facts row, so they're dropped there.
   let note = "";
@@ -865,8 +892,8 @@ function mecpCard(m) {
   }
   const drill = d.codes.includes("D01") ? `<span class="mecp-drill">DRILL</span>` : "";
   return `<div class="mecp sev-${d.severity}">
-    <div class="mecp-h"><b>${MECP.SEV_ICON[d.severity]} ${esc(B.severities[d.severity]?.local || "")}</b> <span>${MECP_SEV_WORD[d.severity]}</span>${drill}</div>
-    <ul class="mecp-codes">${d.codes.map((c) => `<li><code>${c}</code> ${esc(MECP.codeText(c).replace("[time]", v.duration ? MECP.canonDuration(v.duration) : "time not given").replace("[N]pax", v.pax ? `${v.pax} people` : "people"))}</li>`).join("")}</ul>
+    <div class="mecp-h"><b>${MECP_SEV_ICON[d.severity]} ${esc(B.severities[d.severity]?.local || "")}</b> <span>${MECP_SEV_WORD[d.severity]}</span>${drill}</div>
+    <ul class="mecp-codes">${d.codes.map((c) => `<li><code>${c}</code> ${esc(mecpCodeText(c).replace("[time]", v.duration ? mecpDuration(v.duration) : "time not given").replace("[N]pax", v.pax ? `${v.pax} people` : "people"))}</li>`).join("")}</ul>
     ${facts.length ? `<div class="mecp-facts">${facts.join("")}</div>` : ""}
     ${note ? `<p class="mecp-note">${note}</p>` : ""}
     <code class="mecp-raw" title="Exactly what was sent (MECP)">${esc(m.text)}</code></div>`;
@@ -1468,7 +1495,7 @@ function insertCard() {
 const mecpStore = { get: (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 function mecpCompose() {
-  const B = MECP.book(), picked = [];
+  const B = mecpBook(), picked = [];
   const pos = S.state?.lat || S.state?.lon ? [S.state.lat, S.state.lon] : null;
   const call = mecpStore.get("mecp-call") || callsignOf(S.state?.name) || "";
   const byCat = {};
@@ -1501,13 +1528,13 @@ function mecpCompose() {
       severity: +f.sev.value, codes: picked,
       pax: f.pax.value, duration: picked.includes("R03") ? f.eta.value : "",
       gps: lat || lon ? { lat: +lat, lon: +lon } : null,
-      time: f.time.checked ? `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}` : "",
-      callsign: f.call.value.trim(), text: f.note.value,
+      timestamp: f.time.checked ? `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}` : "",
+      callsign: f.call.value.trim(), freetext: f.note.value.replace(/\s+/g, " ").trim(),
       language: f.note.value.trim() ? "en" : "",
     }, LIMIT);
   };
   const refresh = () => {
-    $("#mecp-picked").innerHTML = picked.length ? picked.map((c) => `<button type="button" class="chip" data-unpick="${c}">${c} ${esc(MECP.codeText(c))} ✕</button>`).join("")
+    $("#mecp-picked").innerHTML = picked.length ? picked.map((c) => `<button type="button" class="chip" data-unpick="${c}">${c} ${esc(mecpCodeText(c))} ✕</button>`).join("")
       : `<span class="hint">Pick one or more codes below.</span>`;
     f.querySelectorAll("[data-code]").forEach((b) => b.classList.toggle("on", picked.includes(b.dataset.code)));
     f.querySelector(".mecp-eta").hidden = !picked.includes("R03");

@@ -1,6 +1,6 @@
 """MECP (Mesh Emergency Communication Protocol, https://mecp.radio) for push
 notifications: severity and codes in words. The full decoder (conventions,
-canonical form, encoder) is the PWA's pwa/static/mecp.js; this only needs the
+canonical form, encoder) is the PWA's pwa/static/vendor/mecp.js; this only needs the
 header. Codebook: mecp_en.json, from mecp-org/MECP languages/en.json (CC BY 4.0)."""
 import json
 import re
