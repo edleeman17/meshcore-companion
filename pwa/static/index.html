@@ -85,6 +85,9 @@
     <div id="hidden-bar" class="hint" hidden></div>
     <div id="msgs" class="msgs" aria-live="polite"></div>
     <form id="composer" class="composer">
+      <button type="button" id="air" class="air" title="How quiet the air is right now">
+        <span id="air-word" class="air-word">Listening…</span><span id="air-strip" class="air-strip" aria-hidden="true"></span><span id="air-quiet" class="air-quiet"></span>
+      </button>
       <button type="button" id="share-card" class="share-card" aria-label="Add a contact card or signature" title="Contact card, signing">+</button>
       <button type="button" id="sign-toggle" class="share-card" hidden aria-pressed="false" aria-label="Sign this message" title="Sign this message so people can verify it's really you">🔏</button>
       <textarea id="text" rows="1" maxlength="700" placeholder="Message" enterkeyhint="send" aria-label="Message"></textarea>
@@ -355,6 +358,11 @@
     </div>
     <h2 class="sub">Colour theme</h2>
     <div class="palettes" id="palettes"></div>
+    <h2 class="sub">Link previews</h2>
+    <div class="seg" id="link-previews">
+      <button data-pv-mode="off">Off</button><button data-pv-mode="tap">Tap to load</button><button data-pv-mode="always">Always</button>
+    </div>
+    <p class="hint">Shows a linked page's title and picture in the chat. Loading one lets that website see your internet address, and anyone on the mesh can post a link, so Always loads strangers' pictures too.</p>
     </div>
     <div class="subpage" data-sub="about" data-title="About and updates" hidden><div id="about"></div></div>
     <div class="subpage" data-sub="maintenance" data-title="Maintenance" hidden>

@@ -23,7 +23,7 @@ from .radio import Radio
 from .qrz import CALL_RE, QRZ
 from .watch import CURVES, OTA_TIMEOUT, Watch, battery_type, cell_pct
 from . import auth as authmod, signing, topology
-from . import update
+from . import preview, update
 from . import world
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
@@ -1098,6 +1098,18 @@ async def callsign(call: str):
         log.warning("QRZ lookup %s failed: %s", call, e)
         return {"call": call, "configured": qrz.configured, "profile": None, "error": str(e)}
     return {"call": call, "configured": qrz.configured, **r}
+
+
+# ---------- link previews (title + picture address of a page; app/preview.py) ----------
+_previews = asyncio.Semaphore(2)
+
+
+@app.get("/api/preview")
+async def link_preview(url: str):
+    if not preview.ENABLED:
+        return {"error": "previews are off on this bridge"}
+    async with _previews:
+        return await asyncio.to_thread(preview.fetch, url)
 
 
 # ---------- watches: repeater battery, back in range ----------

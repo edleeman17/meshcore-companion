@@ -290,7 +290,7 @@ function go(still = false) {
   else if (tab === "signal") { showSub("signal", parts[1]); loadStats(); if (parts[1] === "packets") loadPackets(); }
   else if (tab === "radio") { showSub("radio", parts[1]); renderRadio(); fillSettings(); fillFilters(); loadStats(); renderBatteryList(); if (parts[1] === "about") loadAbout(); if (parts[1] === "signing") loadSigning(); if (parts[1] === "account") loadAccount(); }
   else if (!split) { $("#v-chats").hidden = false; $("#title").textContent = "MeshCore"; loadConvs(); }
-  syncMuteBtn(); showTicker();
+  syncMuteBtn(); showTicker(); drawAir();
   animateNav(from, parts, before);
 }
 // Signal and Radio open on a short menu; each feature is its own page (#/signal/charts).
@@ -566,7 +566,8 @@ async function openThread(kind, peer) {
   catch { if (my === nav && !early) $("#msgs").innerHTML = `<p class="empty">Can't load messages — the bridge isn't reachable.</p>`; return; }
   if (my !== nav) return;
   S.thread = rows;
-  renderThread(!early);
+  // Land on the first unread message, unless you've already scrolled up from the bottom.
+  renderThread(!early || nearBottom());
   loadHiddenBar(kind, peer);
 }
 
@@ -695,11 +696,82 @@ function tagChannels(html) {
       : `<button type="button" class="join-chan" data-join-chan="${tag}" title="Join ${tag}">${tag} · Join</button>`);
   });
 }
+// Web links. Matched on escaped text too, so stop at an escaped quote or bracket.
+const WEB_LINK_RE = /https?:\/\/(?:(?!&(?:lt|gt|quot);)[^\s<>"])+/gi;
+function trimLink(l) {   // sentence punctuation isn't part of the link; a ")" is if it was opened inside
+  for (;;) {
+    const c = l.at(-1);
+    if (/[.,;:!?'\]*]/.test(c) && !/&amp;$/.test(l) || (c === ")" && l.split(")").length > l.split("(").length)) l = l.slice(0, -1);
+    else return l;
+  }
+}
+const webLinkHtml = (escaped) => {
+  const l = trimLink(escaped);
+  return `<a class="web-link" href="${l}" target="_blank" rel="noopener noreferrer">${l}</a>${escaped.slice(l.length)}`;
+};
+
+// Link previews: the bridge reads the page's title and picture address, the
+// picture itself loads from its own site. Loading one tells that site someone
+// looked, and anyone on the mesh can post a link, so it waits for a tap unless
+// you choose Always (Appearance; kept per device).
+const PV = { got: new Map(), busy: new Set() };   // url -> card data, or { error }
+const pvMode = () => { const m = lsGet("link-previews"); return ["off", "always"].includes(m) ? m : "tap"; };
+const previewUrl = (t) => {
+  const m = [...esc(t).matchAll(WEB_LINK_RE)].map((x) => unesc(trimLink(x[0]))).find((u) => /^https:/i.test(u));
+  return m || null;
+};
+function previewInner(url) {
+  const d = PV.got.get(url);
+  if (PV.busy.has(url)) return `<span class="pv-note">Loading preview…</span>`;
+  if (!d) return pvMode() === "tap" ? `<button type="button" class="btn sm" data-pv-load>Show preview</button>` : "";
+  if (d.error) return `<span class="pv-note">No preview for this link</span>`;
+  const img = /^https:\/\//i.test(d.image || "") ? d.image : null;
+  return `<a class="pv-card" href="${esc(url)}" target="_blank" rel="noopener noreferrer">
+    ${img ? `<span class="pv-img"><img src="${esc(img)}" alt="${esc(d.title || "Picture from the link")}" loading="lazy" decoding="async" referrerpolicy="no-referrer"></span>` : ""}
+    <span class="pv-txt">${d.title ? `<b>${esc(d.title)}</b>` : ""}<small>${esc(d.site)}</small></span></a>`;
+}
+function previewHtml(m) {
+  const url = pvMode() === "off" ? null : previewUrl(m.text);
+  return url ? `<div class="pv" data-pv="${esc(url)}">${previewInner(url)}</div>` : "";
+}
+// Redraw one link's cards without moving what you're reading.
+function drawPreview(url) {
+  document.querySelectorAll("#msgs .pv").forEach((el) => {
+    if (el.dataset.pv !== url) return;
+    const sc = scroller(), stick = nearBottom(), top = sc.scrollTop, h = el.offsetHeight;
+    const above = el.getBoundingClientRect().bottom < sc.getBoundingClientRect().top;
+    el.innerHTML = previewInner(url);
+    if (stick) sc.scrollTop = 1e9;
+    else sc.scrollTop = top + (above ? el.offsetHeight - h : 0);
+  });
+}
+async function loadPreview(url) {
+  if (PV.busy.has(url) || PV.got.has(url)) return;
+  PV.busy.add(url); drawPreview(url);
+  let d;
+  try { d = await api(`/preview?url=${encodeURIComponent(url)}`); } catch { d = { error: "offline" }; }
+  PV.busy.delete(url); PV.got.set(url, d); drawPreview(url);
+  if (d.error) setTimeout(() => PV.got.delete(url), 60000);   // may be retried when the chat is next drawn
+}
+// Always: only links that actually come into view are looked up.
+const pvSeen = new IntersectionObserver((es) => es.forEach((e) => {
+  if (e.isIntersecting) { pvSeen.unobserve(e.target); loadPreview(e.target.dataset.pv); }
+}));
+function watchPreviews() {
+  pvSeen.disconnect();
+  if (pvMode() === "always") document.querySelectorAll("#msgs .pv").forEach((el) => { if (!PV.got.has(el.dataset.pv)) pvSeen.observe(el); });
+}
+// A picture that won't load leaves just the title. (error doesn't bubble: capture it)
+$("#msgs").addEventListener("error", (e) => {
+  if (e.target.matches?.(".pv-img img")) e.target.closest(".pv-img").classList.add("broken");
+}, true);
+
 function renderText(t) {
   const s = esc(t), out = [];
   let at = 0;
   const hits = [...s.matchAll(CARD_RE)].map((m) => [m, cardHtml(m)])
     .concat([...s.matchAll(MESH_LINK_RE)].map((m) => [m, meshLinkHtml(m[0])]))
+    .concat([...s.matchAll(WEB_LINK_RE)].map((m) => [m, webLinkHtml(m[0])]))
     .sort((a, b) => a[0].index - b[0].index);
   for (const [m, html] of hits) {
     if (m.index < at) continue;
@@ -861,7 +933,7 @@ function msgHtml(m, reacts = null, fresh = new Set()) {
   const meta = m.direction === "in" ? hops + sig + rssi + again + warn + rtt
     : (m.kind === "chan" ? echo : st + dmEcho) + rtt;
   const usual = m.key_state === "unsigned_usual" ? " usual" : "";
-  return `<div class="msg ${m.direction}${m.mention ? " mention" : ""}${usual}${m.hidden ? " is-hidden" : ""}${arrive}" data-id="${m.id}"><span class="swipe-ico" aria-hidden="true">↩</span>${head}<div class="text">${chessChip(m) || mecpCard(m) || renderText(m.text)}</div>
+  return `<div class="msg ${m.direction}${m.mention ? " mention" : ""}${usual}${m.hidden ? " is-hidden" : ""}${arrive}" data-id="${m.id}"><span class="swipe-ico" aria-hidden="true">↩</span>${head}<div class="text">${chessChip(m) || mecpCard(m) || renderText(m.text) + previewHtml(m)}</div>
     ${reactsHtml(reacts, fresh, m.id)}${meta ? `<div class="m-meta${m.direction === "in" && !m.warn ? " opt" : ""}">${meta}</div>` : ""}${failHint}${chanHint}${resend}</div>`;
 }
 
@@ -1152,7 +1224,9 @@ $("#msgs").addEventListener("click", async (e) => {
     catch (err) { fail(err, "Couldn't resend"); rs.disabled = false; rs.textContent = "↻ Resend"; }
     return;
   }
-  if (e.target.closest(".chess-chip")) return;   // a link to the board
+  if (e.target.closest(".chess-chip, .web-link, .pv-card")) return;   // links go where they say
+  const pv = e.target.closest("[data-pv-load]");
+  if (pv) { e.stopPropagation(); loadPreview(pv.closest(".pv").dataset.pv); return; }
   const rc = e.target.closest("[data-reacts]");
   if (rc) { e.stopPropagation(); reactionDetails(+rc.dataset.reacts, rc.dataset.emoji); return; }
   const at = e.target.closest("[data-mention]");
@@ -1310,11 +1384,12 @@ function renderThread(forceBottom = false) {
   $("#msgs").innerHTML = shown.map((m, i) =>
     (idx > 0 && i === idx ? `<div class="unread-line"><span>New since you last read</span></div>` : "") + msgHtml(m, on.get(m.id), fresh)
   ).join("") || `<p class="empty">Say hello.</p>`;
-  requestAnimationFrame(() => {
-    const line = forceBottom && idx > 0 ? $(".unread-line") : null;
-    if (line) line.scrollIntoView({ block: "center" });
-    else el.scrollTop = stick ? 1e9 : keep;
-  });
+  // Scroll now, not in the next frame: frames are held during the slide between
+  // screens, and a second render before then would read the old position as yours.
+  const line = forceBottom && idx > 0 ? $(".unread-line") : null;
+  if (line) line.scrollIntoView({ block: "center" });
+  else el.scrollTop = stick ? 1e9 : keep;
+  watchPreviews();
 }
 
 const LIMIT = 140, MAX_PARTS = 5, enc = new TextEncoder();
@@ -1529,17 +1604,53 @@ $("#composer").onsubmit = async (e) => {
   catch (err) { dropLocal(); fail(err, "Not sent"); text.value = body; text.dispatchEvent(new Event("input")); }
 };
 
+// ---------- is the air clear? ----------
+// How long since the radio last heard anyone. Of 100 channel posts (Nov-Dec 2026) a
+// repeater picked up 60% sent under 3 s after another packet, 70% at 3-8 s and
+// 94% after 8 s of quiet: a packet just heard is about to be relayed by others,
+// and a repeater can't hear you while it transmits.
+const AIR = { since: 0, live: false, at: [] };   // since: last packet, or when we began listening
+const AIR_OK = 3, AIR_CLEAR = 8, AIR_SPAN = 30;  // seconds
+function airReset(live) { AIR.live = live; AIR.since = Date.now(); AIR.at = []; drawAir(); }
+function airHeard() { AIR.since = Date.now(); AIR.at.push(AIR.since); drawAir(); }
+function airState() {
+  if (!AIR.live) return { cls: "off", word: "Connecting…", quiet: null };
+  if (S.state?.connected === false) return { cls: "off", word: "Radio offline", quiet: null };
+  const quiet = (Date.now() - AIR.since) / 1000;
+  if (quiet >= AIR_CLEAR) return { cls: "clear", word: "Clear, send now", quiet };
+  if (!AIR.at.length) return { cls: "off", word: "Listening…", quiet };
+  return quiet >= AIR_OK ? { cls: "ok", word: "Quieter, OK", quiet } : { cls: "busy", word: "Busy, wait", quiet };
+}
+function drawAir() {
+  if (!$("#air") || document.hidden || !["dm", "chan"].includes(S.route?.[0])) return;
+  const a = airState(), now = Date.now();
+  AIR.at = AIR.at.filter((t) => now - t < AIR_SPAN * 1000);
+  $("#air").className = `air ${a.cls}`;
+  if ($("#air-word").textContent !== a.word) $("#air-word").textContent = a.word;
+  $("#air-quiet").textContent = a.quiet == null ? "" : `quiet ${a.quiet < 60 ? Math.floor(a.quiet) + " s" : Math.floor(a.quiet / 60) + " min"}`;
+  $("#air-strip").innerHTML = AIR.at.map((t) => `<i style="right:${((now - t) / (AIR_SPAN * 10)).toFixed(1)}%"></i>`).join("");
+}
+setInterval(drawAir, 500);
+$("#air")?.addEventListener("click", () => showSheet(`<h3 id="sheet-title" tabindex="-1" autofocus>Is the air clear?</h3>
+  <p>Everyone on the mesh shares one frequency, whatever the channel. Each mark is a packet your radio heard in the last ${AIR_SPAN} seconds; the right-hand edge is now.</p>
+  <ul><li><b>Busy, wait</b>: something was heard in the last ${AIR_OK} seconds. Repeaters are probably passing it on, and can't hear you while they do.</li>
+  <li><b>Quieter, OK</b>: ${AIR_OK} to ${AIR_CLEAR} seconds of quiet.</li><li><b>Clear, send now</b>: ${AIR_CLEAR} seconds or more. The best time to send.</li></ul>
+  <p class="hint">A guide, not a promise. Your radio can't hear everything the repeaters hear, and packets too damaged to read aren't shown. You can always send.</p>`));
+
 // ---------- live stream ----------
 let es = null, lastEvent = 0, streamOpened = 0;
 function connectStream() {
   try { es?.close(); } catch { /* already closed */ }
   es = new EventSource("/api/stream");
+  airReset(false);
   lastEvent = Date.now();
   const on = (name, fn) => es.addEventListener(name, (e) => { lastEvent = Date.now(); fn(e); });
   on("ping", () => {});
   on("hidden", (e) => { const d = JSON.parse(e.data); if (S.route[0] === d.kind && S.route[1] === d.peer) loadHiddenBar(d.kind, d.peer); });
   on("status", (e) => {
+    const was = S.state?.connected;
     S.state = { ...S.state, ...JSON.parse(e.data) }; renderConn();
+    if (S.state.connected && was === false) airReset(true);   // deaf while it was away: start counting again
     if (S.route[0] === "radio") renderRadio();
     loadConvsSoon();
     if (S.route[0] === "chan") $("#title").textContent = chanName(S.route[1]);
@@ -1547,19 +1658,20 @@ function connectStream() {
   on("message", (e) => onMessage(JSON.parse(e.data)));
   on("message_update", (e) => onMessage(JSON.parse(e.data), true));
   on("sample", (e) => { if (S.state) S.state.latest = JSON.parse(e.data); renderStrip(); if (S.route[0] === "radio") renderRadio(); });
-  on("packet", (e) => { const p = JSON.parse(e.data); setTicker(p); onPacket(p); });
+  on("packet", (e) => { const p = JSON.parse(e.data); airHeard(); setTicker(p); onPacket(p); });
   on("contacts", () => { refreshContacts(true).then(() => { if ($("#convs").offsetParent) renderConvs(); }, () => {}); loadContactsSoon(); });
   on("alert", (e) => { const d = JSON.parse(e.data); toast(`${d.title} — ${d.body}`); if (S.route[0] === "radio") renderBatteryList(); });
   on("channel_found", () => { if (S.route[0] === "chats") loadDiscovered(); });
   on("pending", () => { refreshState().catch(() => {}); loadContactsSoon(); });
   on("cli", (e) => { const d = JSON.parse(e.data); if (S.route[0] === "contact" && S.route[1].startsWith(d.prefix)) logConsole("← " + d.text); });
   es.onerror = () => {
+    airReset(false);
     api("/auth/me").then((me) => { if (me.auth && !me.signed_in) showGate(); }, () => {});
     $("#conn").textContent = "Offline"; $("#conn").className = "pill down";
     $("#offline").hidden = false;
     $("#offline").textContent = snapOn() ? "Can't reach the bridge — showing saved messages, reconnecting…" : "Can't reach the bridge — reconnecting…";
   };
-  es.onopen = () => { lastEvent = Date.now(); if (streamOpened++) refreshState().catch(() => {}); };   // boot already fetched it the first time
+  es.onopen = () => { lastEvent = Date.now(); airReset(true); if (streamOpened++) refreshState().catch(() => {}); };   // boot already fetched it the first time
 }
 
 // iOS suspends the page in the background and silently kills the stream, so
@@ -3579,6 +3691,9 @@ function applyTheme(t = themePref, pal = palettePref) {
   if (S.route[0] === "map" && map) showMap();
 }
 $("#theme").onclick = (e) => { const t = e.target.dataset.theme; if (t) applyTheme(t); };
+const pvSeg = () => document.querySelectorAll("#link-previews button").forEach((b) => b.classList.toggle("on", b.dataset.pvMode === pvMode()));
+$("#link-previews")?.addEventListener("click", (e) => { const m = e.target.dataset.pvMode; if (m) { lsSet("link-previews", m); pvSeg(); } });
+pvSeg();
 $("#palettes").onclick = (e) => { const b = e.target.closest("[data-palette]"); if (b) applyTheme(themePref, b.dataset.palette); };
 darkMq.addEventListener?.("change", () => { if (themePref === "system") applyTheme(); });
 applyTheme();

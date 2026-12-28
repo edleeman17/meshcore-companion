@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 _BOOK = json.loads((Path(__file__).parent / "mecp_en.json").read_text())
-# SPEC v1.4.1 §6.1 message pattern (severity, codes, optional freetext).
+# SPEC §6.1 message pattern (severity, codes, optional freetext).
 _MSG = re.compile(r"MECP/([0-3])/([A-Z][0-9]{2}(?: [A-Z][0-9]{2})*)(?: ([^ \t\n\f\r\x85  ](?:[^\n\f\r\x85  ]*[^ \t\n\f\r\x85  ])?))?")
 _FORBIDDEN = re.compile(r"[\r\n\f\x85  ]")
 _ICON = ["🆘", "⚠️", "🔶", "ℹ️"]

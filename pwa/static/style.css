@@ -1193,3 +1193,27 @@ dialog#sheet .menu-opts .btn { display: grid; justify-items: start; justify-cont
 .mecp-code.on { background: var(--surface-2); font-weight: 700; }
 .mecp-code.on::after { content: " ✓"; }
 .mecp-preview .mecp { margin-top: .3rem; }
+
+/* ---- web links and their previews ---- */
+.web-link { overflow-wrap: anywhere; }
+.pv { white-space: normal; margin-top: .4rem; }
+.pv:empty { display: block; min-height: 1px; margin: 0; }
+.pv-note { color: var(--muted); font-size: .82rem; }
+.pv-card { display: block; max-width: 22rem; border: 1px solid var(--line-strong); background: var(--surface); color: var(--fg); text-decoration: none; }
+/* Fixed shape, so a picture arriving late never moves the messages. */
+.pv-img { display: block; aspect-ratio: 16 / 10; background: var(--surface-2); overflow: hidden; }
+.pv-img img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pv-img.broken { display: none; }
+.pv-txt { display: block; padding: .45rem .6rem; font-size: .88rem; line-height: 1.35; overflow-wrap: anywhere; }
+.pv-txt b, .pv-txt small { display: block; }
+.pv-txt small { color: var(--muted); }
+
+/* ---- is the air clear? (above the message box) ---- */
+.air { flex-basis: 100%; order: -2; display: flex; align-items: center; gap: .6rem; height: 1.5rem; padding: 0; margin: -.15rem 0;
+  background: none; border: 0; font: .74rem var(--mono); color: var(--muted); text-align: left; --air: var(--faint); }
+.air.busy { --air: var(--bad); } .air.ok { --air: var(--warn); } .air.clear { --air: var(--ok); }
+.air-word { flex: none; min-width: 9.5rem; font-weight: 700; color: var(--fg); }
+.air-word::before { content: ""; display: inline-block; width: .6rem; height: .6rem; margin-right: .4rem; background: var(--air); }
+.air-strip { flex: 1; position: relative; height: .7rem; overflow: hidden; background: var(--surface); border-right: 2px solid var(--air); }
+.air-strip i { position: absolute; top: 0; bottom: 0; width: 3.3%; min-width: 3px; background: var(--muted); }
+.air-quiet { flex: none; min-width: 5.5rem; text-align: right; font-variant-numeric: tabular-nums; }

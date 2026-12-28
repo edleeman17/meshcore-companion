@@ -1,4 +1,6 @@
-// MECP (Mesh Emergency Communication Protocol) v1.4.1 decoder and encoder.
+// MECP (Mesh Emergency Communication Protocol) decoder and encoder, to the spec
+// on MECP main as of 2026-11-30 (v1.4.1 plus the unreleased claim-order and
+// colon-clock rules, mecp-org/MECP#53).
 // Spec: https://github.com/mecp-org/MECP/blob/main/SPEC.md (CC0). Section refs
 // below are to that spec. Checked against its freetext/tests.json and
 // canonical.json vectors by tools/check-mecp.js.

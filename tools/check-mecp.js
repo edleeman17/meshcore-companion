@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Checks pwa/static/mecp.js against the MECP spec's own test vectors
-// (docs/mecp/tests.json = freetext/tests.json, docs/mecp/canonical.json), plus
+// (docs/mecp/tests.json = freetext/tests.json, docs/mecp/canonical.json, both from
+// MECP main as of 2026-11-30, newer than the v1.4.1 release), plus
 // encoder round trips. Run from the repo root:  node tools/check-mecp.js
 const path = require("path");
 const root = path.resolve(__dirname, "..");
@@ -10,6 +11,7 @@ const tests = require(path.join(root, "docs/mecp/tests.json"));
 const canon = require(path.join(root, "docs/mecp/canonical.json"));
 
 let fails = 0, n = 0;
+const CONVS = ["appDesignator", "gps", "timestamp", "language", "callsign", "reference", "pax", "duration"];
 const fail = (title, msg) => { fails++; console.log(`FAIL ${title}\n     ${msg}`); };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -18,7 +20,10 @@ for (const t of tests) {
   const d = M.decode(t.input);
   if (t.expect === null) { if (d) fail(t.title, `expected invalid, got ${JSON.stringify(d.values)}`); continue; }
   if (!d) { fail(t.title, "decoded as not-MECP"); continue; }
-  for (const [k, want] of Object.entries(t.expect)) {
+  // Each case is a whole decode: a convention it doesn't list (or lists as null)
+  // must NOT decode, so all eight are compared every time.
+  for (const k of CONVS) {
+    const want = t.expect[k] ?? null;
     const key = k === "appDesignator" ? "designator" : k;
     let got = d.values[key] ?? null;
     if (key === "gps" && got) got = { lat: got.lat, lon: got.lon };

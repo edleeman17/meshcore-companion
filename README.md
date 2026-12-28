@@ -77,13 +77,15 @@ A self-hosted web app for your [MeshCore](https://meshcore.io) LoRa radio. A sma
 - Delivery ticks, automatic retries, and a Resend button. Every sent message says plainly whether to resend: "no receipt" (reached the mesh, most likely arrived) vs "not sent".
 - **Journey diagram** on every message: you → repeaters → them, each leg coloured by what's actually known (repeats heard, receipt back, SNR).
 - **"New since you last read"** divider, and the conversation opens right there.
+- **Is the air clear?** A live strip above the message box shows how long the mesh has been quiet, and says when it's a good moment to send.
+- **Link previews:** web links open with a tap, and **Show preview** adds the page's title and picture (Off / Tap to load / Always).
 - **Repeat counter** on channel posts: "↺ 2 repeats via X, Y" proves your message actually went out.
 - DM diagnostics: for a failed DM, it tells you whether it reached the mesh (no receipt came back) or never got repeated.
 - Colour-coded **SNR** and **hop count** on every received message. Tap a message for its route, RSSI, round-trip time and sender clock.
 - `@mentions` (tap a name to reply), unread counts, and a badge on the home-screen icon.
 - **Room servers:** posts relayed by a room show their original author.
 - **Chess over LoRa:** tap ♞ in a DM to play a contact who also runs this app. Each move is one short DM (`♟k7q 12. Nf3 #a41c`) with its own delivery receipt, so you see when it lands; other apps just see the move as text. A position checksum on every move catches boards that drift apart, and one tap puts them back in step.
-- **MECP emergency messages:** messages in the [MECP](https://github.com/mecp-org/MECP) format (`MECP/0/M01 P05 2pax 47.3769,12.1048 @1157`) show as a card coloured by severity (MAYDAY, URGENT, SAFETY, ROUTINE), with the codes in words and the people, position (with distance from you), time, callsign and ETA pulled out. Composer **+ → Emergency message** builds one from a form (codes, people, your radio's or phone's position, the time) and checks it fits one packet. MAYDAY and URGENT posts push from any channel you haven't muted; drills (`D01`) don't. The decoder passes all of MECP v1.4.1's test vectors (`node tools/check-mecp.js`).
+- **MECP emergency messages:** messages in the [MECP](https://github.com/mecp-org/MECP) format (`MECP/0/M01 P05 2pax 47.3769,12.1048 @1157`) show as a card coloured by severity (MAYDAY, URGENT, SAFETY, ROUTINE), with the codes in words and the people, position (with distance from you), time, callsign and ETA pulled out. Composer **+ → Emergency message** builds one from a form (codes, people, your radio's or phone's position, the time) and checks it fits one packet. MAYDAY and URGENT posts push from any channel you haven't muted; drills (`D01`) don't. The decoder passes all of MECP's decode and canonical test vectors (main, Nov 2026), comparing every convention in each case (`node tools/check-mecp.js`, in CI).
 - **Contact cards and links:** `<pubkey:type:name>` cards and `meshcore://` links pasted in chat (contact, advert and channel links from the official app) become a one-tap **Add** or **Join** button, and the 👤 button posts your own card.
 - Full-text search across your history, and an offline banner.
 - **Push notifications** for DMs, mentions and channels you choose (Web Push, including iOS 16.4+ when installed to the home screen).
@@ -406,7 +408,7 @@ Everything the UI does is available over HTTP:
 
 ## Privacy
 
-Everything stays on your own machines. The bridge stores messages, packet metadata and stats in a local SQLite file. There's no telemetry and no third-party service, apart from the release check (GitHub, see [Updating](#updating)), map tiles (OpenFreeMap, or your own `MAP_TILES`; OpenStreetMap raster as a fallback) and your browser's own push service. Channel discovery only ever identifies `#hashtag` channels, whose names *are* their keys. Private channels can't be guessed.
+Everything stays on your own machines. The bridge stores messages, packet metadata and stats in a local SQLite file. There's no telemetry and no third-party service, apart from the release check (GitHub, see [Updating](#updating)), map tiles (OpenFreeMap, or your own `MAP_TILES`; OpenStreetMap raster as a fallback) and your browser's own push service. Link previews contact the linked website: the bridge reads the page's title and your browser loads its picture, only when you tap **Show preview** (or set it to Always in Radio → Appearance). `LINK_PREVIEWS=0` turns them off on the bridge. Channel discovery only ever identifies `#hashtag` channels, whose names *are* their keys. Private channels can't be guessed.
 
 ## Credits
 
