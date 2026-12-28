@@ -407,8 +407,8 @@
 </nav>
 
 <script src="mecp-en.js"></script>
-<script src="mecp.js"></script>
-<script src="signing.js"></script>
-<script src="app.js"></script>
+<script type="module">import * as MECP from "./vendor/mecp.js"; window.MECP = MECP;</script>
+<script src="signing.js" defer></script>
+<script src="app.js" defer></script>
 </body>
 </html>
